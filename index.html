@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Zombi vs Pekerja PKL - Power Up Edition</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+            -webkit-user-select: none;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+
+        body {
+            background-color: #0c0c0e;
+            color: #e1e1e6;
+            overflow: hidden;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            width: 100vw;
+        }
+
+        #gameContainer {
+            position: relative;
+            width: 100%;
+            max-width: 800px;
+            height: 100%;
+            max-height: 400px;
+            border: 2px solid #222226;
+            border-radius: 12px;
+            box-shadow: 0 20px 50px rgba(0,0,0,0.7);
+            background: #141416;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(to bottom, #111113 60%, #1a1a1e 100%);
+        }
+
+        .ui-layer {
+            position: absolute;
+            top: 15px;
+            left: 20px;
+            right: 20px;
+            display: flex;
+            justify-content: space-between;
+            pointer-events: none;
+            font-size: 13px;
+            font-weight: bold;
+            letter-spacing: 1px;
+            z-index: 5;
+        }
+
+        .score-box {
+            background: rgba(24, 24, 27, 0.85);
+            padding: 10px 18px;
+            border-radius: 8px;
+            border: 1px solid #2d2d34;
+            backdrop-filter: blur(4px);
+        }
+
+        #zombieWarning {
+            color: #ff4545;
+            animation: pulse 1s infinite alternate;
+        }
+
+        @keyframes pulse {
+            0% { opacity: 0.5; transform: scale(0.98); }
+            100% { opacity: 1; transform: scale(1); }
+        }
+
+        #gameOverScreen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(10, 10, 12, 0.9);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.3s ease;
+            z-index: 10;
+        }
+
+        #gameOverScreen.active {
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        #gameOverScreen h1 {
+            color: #ff4545;
+            font-size: 36px;
+            margin-bottom: 8px;
+            text-transform: uppercase;
+            letter-spacing: 3px;
+        }
+
+        #gameOverScreen p {
+            color: #9c9ca8;
+            margin-bottom: 24px;
+            font-size: 15px;
+        }
+
+        .btn-restart {
+            background: #00b37e;
+            color: #ffffff;
+            border: none;
+            padding: 14px 36px;
+            font-size: 16px;
+            font-weight: bold;
+            border-radius: 8px;
+            cursor: pointer;
+            box-shadow: 0 4px 20px rgba(0, 179, 126, 0.4);
+            transition: all 0.2s ease;
+        }
+
+        .btn-restart:hover {
+            background: #02c48b;
+            transform: translateY(-2px);
+        }
+
+        .controls-info {
+            position: absolute;
+            bottom: -35px;
+            left: 0;
+            width: 100%;
+            text-align: center;
+            font-size: 12px;
+            color: #62626e;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="gameContainer">
+        <div class="ui-layer">
+            <div class="score-box">
+                SKOR: <span id="scoreVal">0</span> | HIGHSCORE: <span id="highScoreVal">0</span>
+            </div>
+            <div class="score-box" id="zombieWarning">
+                JARAK ZOMBI: <span id="zombieDistVal">100</span>m
+            </div>
+        </div>
+
+        <canvas id="gameCanvas" width="800" height="400"></canvas>
+
+        <div id="gameOverScreen">
+            <h1>TERKEJAR ZOMBI!</h1>
+            <p>Laporan PKL Anda gagal diselamatkan.</p>
+            <button class="btn-restart" id="restartBtn">COBA LAGI</button>
+        </div>
+
+        <div class="controls-info">Tahan [SPACEBAR] atau Sentuh Layar untuk Terbang (Jika punya Jetpack)</div>
+    </div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreVal = document.getElementById('scoreVal');
+    const highScoreVal = document.getElementById('highScoreVal');
+    const zombieDistVal = document.getElementById('zombieDistVal');
+    const gameOverScreen = document.getElementById('gameOverScreen');
+    const restartBtn = document.getElementById('restartBtn');
+
+    let gameState = 'PLAYING';
+    let score = 0;
+    let highScore = localStorage.getItem('pkl_highscore_v3') || 0;
+    highScoreVal.innerText = highScore;
+
+    let gameSpeed = 6;
+    const baseSpeed = 6;
+    const maxSpeed = 13;
+    let obstacleTimer = 0;
+    let obstacles = [];
+    
+    // Variabel Baru untuk Power-Up
+    let items = [];
+    let itemTimer = 0;
+    let isInputActive = false; // Deteksi apakah tombol/layar sedang ditahan (untuk terbang)
+    let animTime = 0;
+
+    function drawRoundRect(x, y, w, h, r, color) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, r);
+        ctx.fill();
+    }
+
+    // KARAKTER UTAMA
+    const player = {
+        x: 280,
+        y: 0,
+        width: 30,
+        height: 60,
+        baseX: 280,
+        vy: 0,
+        gravity: 0.6,
+        jumpForce: -12,
+        isGrounded: false,
+        scaleX: 1,
+        scaleY: 1,
+        
+        // State Power-Up
+        powerUp: null,       // 'JETPACK' atau 'INVINCIBLE'
+        powerUpTime: 0,      // Sisa durasi item (dalam frame)
+        maxPowerTime: 300,   // Total durasi (5 detik @60fps)
+
+        update() {
+            if (this.powerUp === 'JETPACK' && this.powerUpTime > 0) {
+                // Mekanik Terbang: Jika input ditekan, dorong ke atas, jika tidak, melayang jatuh pelan
+                if (isInputActive) {
+                    this.vy = -4.5;
+                } else {
+                    this.vy = 1.5;
+                }
+                this.y += this.vy;
+                this.isGrounded = false;
+
+                // Batasi langit agar tidak keluar layar atas
+                if (this.y < 50) this.y = 50;
+            } else {
+                // Perilaku Gravitasi Normal
+                this.vy += this.gravity;
+                this.y += this.vy;
+            }
+
+            // Batasi tanah bawah
+            const groundY = canvas.height - this.height - 40;
+            if (this.y >= groundY) {
+                if (!this.isGrounded && this.vy > 1) {
+                    this.scaleY = 0.8;
+                    this.scaleX = 1.1;
+                }
+                this.y = groundY;
+                this.vy = 0;
+                this.isGrounded = true;
+            }
+
+            this.scaleX += (1 - this.scaleX) * 0.15;
+            this.scaleY += (1 - this.scaleY) * 0.15;
+
+            if (this.x < this.baseX) this.x += 0.3;
+
+            // Hitung Mundur Durasi Power-Up
+            if (this.powerUpTime > 0) {
+                this.powerUpTime--;
+                if (this.powerUpTime <= 0) {
+                    this.powerUp = null; // Efek habis
+                }
+            }
+        },
+
+        draw() {
+            ctx.save();
+            ctx.translate(this.x + this.width / 2, this.y + this.height);
+            ctx.scale(this.scaleX, this.scaleY);
+            ctx.translate(-this.width / 2, -this.height);
+
+            // Efek Visual Glow saat mendapat bonus KEBAL (Invincible)
+            if (this.powerUp === 'INVINCIBLE') {
+                ctx.shadowColor = '#ffcc00';
+                ctx.shadowBlur = 15 + Math.sin(animTime * 0.3) * 5;
+            }
+
+            let isFlying = (this.powerUp === 'JETPACK' && !this.isGrounded);
+            let angle = this.isGrounded ? Math.sin(animTime * 0.15) : 0;
+            let bounce = this.isGrounded ? Math.abs(Math.sin(animTime * 0.3)) * 3 : 0;
+
+            // Jika terbang, kaki bergelantungan santai
+            let legB_Y = isFlying ? 4 : (this.isGrounded ? Math.sin(animTime * 0.15) * 12 : 8);
+            drawRoundRect(8, this.height - 18 - bounce + (legB_Y > 0 ? legB_Y : 0), 6, 18, 3, '#1f437a');
+
+            let legF_Y = isFlying ? 2 : (this.isGrounded ? Math.cos(animTime * 0.15) * 12 : 4);
+            drawRoundRect(16, this.height - 18 - bounce + (legF_Y > 0 ? legF_Y : 0), 6, 18, 3, '#4d94ff');
+
+            // BADAN
+            ctx.save();
+            ctx.translate(this.width/2, this.height - 25 - bounce);
+            ctx.rotate(isFlying ? 0.2 : 0.08); // Condong saat terbang
+            // Warna baju berubah emas jika kebal
+            drawRoundRect(-this.width/2, -20, this.width, 28, 6, this.powerUp === 'INVINCIBLE' ? '#ffcc00' : '#4d94ff'); 
+            drawRoundRect(-this.width/2, 4, this.width, 6, 0, '#2b2b30'); 
+            drawRoundRect(4, -14, 5, 12, 1, this.powerUp === 'INVINCIBLE' ? '#ffffff' : '#ffcc00');
+            ctx.restore();
+
+            // SENSASI JETPACK GADGET (Digendong di punggung)
+            if (this.powerUp === 'JETPACK') {
+                drawRoundRect(-10, this.height - 45 - bounce, 12, 24, 4, '#ff4545');
+                // Efek Semburan Api jika sedang terbang naik
+                if (isFlying && isInputActive && Math.random() > 0.3) {
+                    ctx.fillStyle = '#ffaa00';
+                    ctx.fillRect(-8 + Math.random()*4, this.height - 21 - bounce, 6, 15 + Math.random()*10);
+                }
+            }
+
+            // TANGAN
+            let armB_Angle = this.isGrounded ? Math.cos(animTime * 0.15) * 0.6 : -0.5;
+            ctx.save();
+            ctx.translate(8, this.height - 42 - bounce);
+            ctx.rotate(armB_Angle);
+            drawRoundRect(-3, 0, 6, 18, 3, '#1f437a');
+            ctx.restore();
+
+            let armF_Angle = this.isGrounded ? Math.sin(animTime * 0.15) * 0.6 : 0.4;
+            ctx.save();
+            ctx.translate(22, this.height - 42 - bounce);
+            ctx.rotate(armF_Angle + 0.2);
+            drawRoundRect(-3, 0, 6, 18, 3, this.powerUp === 'INVINCIBLE' ? '#ffcc00' : '#4d94ff'); 
+            ctx.rotate(-0.4);
+            drawRoundRect(0, 10, 10, 13, 1, '#ffffff'); 
+            ctx.restore();
+
+            // KEPALA
+            let headBob = this.isGrounded ? Math.sin(animTime * 0.3) * 1.5 : 0;
+            drawRoundRect(6, this.height - 58 - bounce + headBob, 18, 18, 5, '#fcd6b5'); 
+            drawRoundRect(4, this.height - 61 - bounce + headBob, 20, 7, 2, '#2b2b30'); 
+
+            ctx.restore();
+
+            // GAMBAR STATUS BAR DURASI DI ATAS KEPALA
+            if (this.powerUpTime > 0) {
+                let barWidth = 40;
+                let currentBarW = (this.powerUpTime / this.maxPowerTime) * barWidth;
+                let barColor = this.powerUp === 'JETPACK' ? '#ff4545' : '#ffcc00';
+                
+                ctx.fillStyle = 'rgba(0,0,0,0.5)';
+                ctx.fillRect(this.x - 5, this.y - 20, barWidth, 5);
+                ctx.fillStyle = barColor;
+                ctx.fillRect(this.x - 5, this.y - 20, currentBarW, 5);
+            }
+        }
+    };
+
+    // ZOMBI
+    const zombie = {
+        x: 20,
+        y: 0,
+        width: 32,
+        height: 62,
+        targetX: 20,
+
+        update() {
+            this.x += (this.targetX - this.x) * 0.08;
+            // Batasi agar zombi tidak terlalu maju melewati batas aman minimum layar kiri
+            if (this.targetX < 20) this.targetX = 20;
+            this.y = canvas.height - this.height - 40;
+        },
+
+        draw() {
+            let zombieAnim = animTime * 0.18;
+            let bounce = Math.abs(Math.sin(zombieAnim)) * 2.5;
+
+            let legB_Y = Math.sin(zombieAnim) * 10;
+            drawRoundRect(this.x + 6, this.y + this.height - 18 - bounce + (legB_Y > 0 ? legB_Y : 0), 6, 18, 3, '#213d27');
+
+            let legF_Y = Math.cos(zombieAnim) * 10;
+            drawRoundRect(this.x + 16, this.y + this.height - 18 - bounce + (legF_Y > 0 ? legF_Y : 0), 6, 18, 3, '#386641');
+
+            ctx.save();
+            ctx.translate(this.x + this.width/2, this.y + this.height - 25 - bounce);
+            ctx.rotate(0.25); 
+            drawRoundRect(-this.width/2, -20, this.width, 28, 5, '#386641'); 
+            drawRoundRect(-this.width/2 + 2, -10, 4, 6, 1, '#ff4545'); 
+            ctx.restore();
+
+            ctx.save();
+            ctx.translate(this.x + 24, this.y + 24 - bounce);
+            ctx.rotate(-1.2); 
+            drawRoundRect(-3, 0, 6, 22, 3, '#4f875b');
+            ctx.restore();
+
+            ctx.save();
+            ctx.translate(this.x + 20, this.y + 28 - bounce);
+            ctx.rotate(-1.1);
+            drawRoundRect(-3, 0, 6, 22, 3, '#386641');
+            ctx.restore();
+
+            let headBob = Math.sin(zombieAnim) * 1;
+            drawRoundRect(this.x + 10, this.y - 2 - bounce + headBob, 18, 18, 4, '#5c9c6b');
+            ctx.fillStyle = '#ff3333';
+            ctx.fillRect(this.x + 22, this.y + 4 - bounce + headBob, 5, 4);
+        }
+    };
+
+    // RINTANGAN
+    class Obstacle {
+        constructor() {
+            this.type = Math.random() > 0.45 ? 'LAPORAN' : 'PC_RUSAK';
+            this.width = this.type === 'LAPORAN' ? 32 : 44;
+            this.height = this.type === 'LAPORAN' ? 38 : 48;
+            this.x = canvas.width;
+            this.y = canvas.height - this.height - 40;
+        }
+        update() { this.x -= gameSpeed; }
+        draw() {
+            if (this.type === 'LAPORAN') {
+                drawRoundRect(this.x, this.y, this.width, this.height, 4, '#e1e1e6');
+                drawRoundRect(this.x + 4, this.y + 6, this.width - 8, 4, 1, '#a8a8b3');
+                drawRoundRect(this.x + 4, this.y + 16, this.width - 12, 4, 1, '#a8a8b3');
+            } else {
+                drawRoundRect(this.x, this.y, this.width, this.height - 12, 6, '#2d2d34'); 
+                drawRoundRect(this.x + 4, this.y + 4, this.width - 8, this.height - 20, 2, '#1a1a1e'); 
+                drawRoundRect(this.x + 14, this.y + this.height - 14, 16, 10, 1, '#2d2d34'); 
+                drawRoundRect(this.x + 6, this.y + this.height - 6, this.width - 12, 6, 2, '#222226'); 
+            }
+        }
+    }
+
+    // KELAS BARU: BONUS ITEM (POWER-UP DROP)
+    class ItemDrop {
+        constructor() {
+            this.type = Math.random() > 0.5 ? 'JETPACK' : 'INVINCIBLE';
+            this.width = 30;
+            this.height = 30;
+            this.x = canvas.width;
+            // Muncul menggantung di udara agar memicu insting pemain untuk melompat/terbang mengambilnya
+            this.y = canvas.height - 130 - Math.random() * 60; 
+        }
+
+        update() {
+            this.x -= gameSpeed;
+        }
+
+        draw() {
+            ctx.save();
+            // Efek floating melayang naik turun halus menggunakan Sinus
+            let floatY = Math.sin(animTime * 0.1 + this.x * 0.05) * 4;
+            
+            if (this.type === 'JETPACK') {
+                // Gambar ikon roket merah mini
+                drawRoundRect(this.x, this.y + floatY, this.width, this.height, 6, '#ff4545');
+                ctx.fillStyle = '#ffffff';
+                ctx.font = 'bold 12px Arial';
+                ctx.fillText("🚀", this.x + 6, this.y + 20 + floatY);
+            } else {
+                // Gambar ikon laptop emas (Kebal)
+                drawRoundRect(this.x, this.y + floatY, this.width, this.height, 6, '#ffcc00');
+                ctx.fillStyle = '#0a2614';
+                ctx.font = 'bold 12px Arial';
+                ctx.fillText("🛡️", this.x + 6, this.y + 20 + floatY);
+            }
+            ctx.restore();
+        }
+    }
+
+    function init() {
+        player.y = canvas.height - player.height - 40;
+        player.x = player.baseX;
+        player.vy = 0;
+        player.powerUp = null;
+        player.powerUpTime = 0;
+        
+        zombie.targetX = 20;
+        zombie.x = 20;
+        
+        obstacles = [];
+        items = [];
+        score = 0;
+        gameSpeed = baseSpeed;
+        gameState = 'PLAYING';
+        animTime = 0;
+        itemTimer = 0;
+        gameOverScreen.classList.remove('active');
+    }
+
+    // Pemicu Aksi Lompat / Terbang
+    function handleInputStart() {
+        isInputActive = true;
+        if (gameState === 'PLAYING') {
+            // Jika tidak punya jetpack, gunakan fungsi lompat reguler
+            if (player.powerUp !== 'JETPACK' && player.isGrounded) {
+                player.vy = player.jumpForce;
+                player.isGrounded = false;
+                player.scaleY = 1.3;
+                player.scaleX = 0.8;
+            }
+        }
+    }
+
+    function handleInputEnd() {
+        isInputActive = false;
+    }
+
+    // Kontrol Event (Mendukung Tahan/Hold Tombol)
+    window.addEventListener('keydown', (e) => {
+        if (e.code === 'Space') {
+            e.preventDefault();
+            if(!isInputActive) handleInputStart();
+        }
+    });
+    window.addEventListener('keyup', (e) => {
+        if (e.code === 'Space') {
+            handleInputEnd();
+        }
+    });
+
+    canvas.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        handleInputStart();
+    }, { passive: false });
+    
+    canvas.addEventListener('touchend', (e) => {
+        handleInputEnd();
+    });
+
+    restartBtn.addEventListener('click', init);
+
+    function checkCollision(rect1, rect2) {
+        return rect1.x < rect2.x + rect2.width &&
+               rect1.x + rect1.width > rect2.x &&
+               rect1.y < rect2.y + rect2.height &&
+               rect1.y + rect1.height > rect2.y;
+    }
+
+    // LOOP UTAMA
+    function animate() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // TANAH
+        ctx.strokeStyle = '#222226';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(0, canvas.height - 40);
+        ctx.lineTo(canvas.width, canvas.height - 40);
+        ctx.stroke();
+        
+        let lineOffset = (animTime * gameSpeed * 0.5) % 40;
+        ctx.strokeStyle = '#1c1c21';
+        ctx.lineWidth = 2;
+        for (let i = -lineOffset; i < canvas.width; i += 40) {
+            ctx.beginPath();
+            ctx.moveTo(i, canvas.height - 40);
+            ctx.lineTo(i - 10, canvas.height);
+            ctx.stroke();
+        }
+
+        if (gameState === 'PLAYING') {
+            animTime += gameSpeed * 0.15;
+            score++;
+            scoreVal.innerText = score;
+
+            if (score % 600 === 0 && gameSpeed < maxSpeed) {
+                gameSpeed += 0.6;
+            }
+
+            player.update();
+            zombie.update();
+
+            let relativeDist = Math.max(0, Math.floor((player.x - (zombie.x + zombie.width)) / 2.5));
+            zombieDistVal.innerText = relativeDist;
+
+            // KONDISI GA MEOVER: Hanya terpicu jika tertangkap zombi saat TIDAK sedang kebal
+            if (checkCollision(zombie, player)) {
+                if (player.powerUp !== 'INVINCIBLE') {
+                    gameState = 'GAMEOVER';
+                    if (score > highScore) {
+                        highScore = score;
+                        localStorage.setItem('pkl_highscore_v3', highScore);
+                        highScoreVal.innerText = highScore;
+                    }
+                    gameOverScreen.classList.add('active');
+                }
+            }
+
+            // A. MANAJEMEN POWER-UP ITEMS (Spawning & Pengambilan)
+            itemTimer++;
+            if (itemTimer > 400) { // Muncul setiap sekitar 6-7 detik sekali
+                items.push(new ItemDrop());
+                itemTimer = 0;
+            }
+
+            for (let i = items.length - 1; i >= 0; i--) {
+                items[i].update();
+                items[i].draw();
+
+                // Cek jika pemain menabrak/mengambil item bonus
+                if (checkCollision(player, items[i])) {
+                    player.powerUp = items[i].type;
+                    player.powerUpTime = player.maxPowerTime; // Reset durasi penuh
+                    items.splice(i, 1);
+                    continue;
+                }
+
+                if (items[i].x + items[i].width < 0) items.splice(i, 1);
+            }
+
+            // B. MANAJEMEN RINTANGAN
+            obstacleTimer++;
+            let spawnInterval = Math.max(45, 110 - Math.floor(gameSpeed * 4.5));
+            if (obstacleTimer > spawnInterval) {
+                obstacles.push(new Obstacle());
+                obstacleTimer = 0;
+            }
+
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+                obstacles[i].update();
+                obstacles[i].draw();
+
+                if (checkCollision(player, obstacles[i])) {
+                    if (player.powerUp === 'INVINCIBLE') {
+                        // Jika KEBAL: Hancurkan rintangan, Zombi justru terdorong mundur menjauh!
+                        zombie.targetX -= 40;
+                    } else if (player.powerUp === 'JETPACK') {
+                        // Jika sedang terbang di langit biasanya tidak kena, tapi jika apes kena di bawah:
+                        player.x -= 55;
+                        zombie.targetX += 45;
+                    } else {
+                        // Kondisi Normal Tanpa Buff
+                        player.x -= 55;
+                        zombie.targetX += 45;
+                        player.scaleX = 0.7;
+                        player.scaleY = 1.2;
+                    }
+                    obstacles.splice(i, 1);
+                    continue;
+                }
+
+                if (obstacles[i].x + obstacles[i].width < 0) {
+                    obstacles.splice(i, 1);
+                    if (zombie.targetX > 20) zombie.targetX -= 8;
+                }
+            }
+        } else {
+            obstacles.forEach(obs => obs.draw());
+            items.forEach(it => it.draw());
+        }
+
+        player.draw();
+        zombie.draw();
+
+        requestAnimationFrame(animate);
+    }
+
+    init();
+    animate();
+</script>
+
+</body>
+</html>
